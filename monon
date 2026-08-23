@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+xrandr --output eDP-1 --auto --right-of HDMI-1
+sleep 0.5
+CUR_THEME=$(gsettings get org.cinnamon.desktop.interface cursor-theme 2>/dev/null || echo "Adwaita")
+gsettings set org.cinnamon.desktop.interface cursor-theme "$CUR_THEME"
