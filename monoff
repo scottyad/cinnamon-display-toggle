@@ -1,2 +1,47 @@
 #!/usr/bin/env bash
-xrandr --output eDP-1 --off
+# monoff - turn off the little (top) monitor.
+# History: the original one-liner turned off connector eDP-1 by name.
+# On Dec 24, 2026 that name pointed at the big monitor and killed the
+# wrong screen. A second attempt keyed on reported panel size failed
+# the same night: the little panel reports 597mm, the big one 476mm.
+# This version matches the panel's EDID fingerprint instead.
+# MON_DRY=1 prints the target without firing.
+set -euo pipefail
+# The little (top) panel is identified by its EDID fingerprint, never by
+# connector name (they move between boots/GPUs) and never by reported
+# size (this panel claims 597mm and is the little one; the big ViewSonic
+# reports 476mm). Fingerprints read off the panels Dec 24, 2026 and
+# confirmed against the physical screens that night.
+LITTLE_EDID_MD5=9b06378ccb82715e802b9a9680bc8d86
+BIG_EDID_MD5=c368b700dd4a5d42edbccbd73c5d90c6
+edid_map() {
+  xrandr --verbose | python3 -c '
+import sys, re, hashlib
+cur=None; buf=[]; on=False
+def flush():
+    if cur and buf: print(cur, hashlib.md5(bytes.fromhex("".join(buf))).hexdigest())
+for line in sys.stdin:
+    m = re.match(r"^(\S+) (connected|disconnected)", line)
+    if m:
+        flush(); cur = m.group(1) if m.group(2)=="connected" else None; buf=[]; on=False; continue
+    if "EDID:" in line: on=True; continue
+    if on:
+        s=line.strip()
+        if re.fullmatch(r"[0-9a-fA-F]+", s or " "): buf.append(s)
+        else: on=False
+flush()
+'
+}
+MAP=$(edid_map)
+LITTLE=$(awk -v h="$LITTLE_EDID_MD5" '$2==h{print $1}' <<<"$MAP")
+BIG=$(awk -v h="$BIG_EDID_MD5" '$2==h{print $1}' <<<"$MAP")
+# Fallbacks to the names the panels carry tonight, if EDID is unreadable.
+[ -z "$LITTLE" ] && xrandr --query | grep -q '^eDP-1 connected' && LITTLE=eDP-1
+[ -z "$BIG" ] && xrandr --query | grep -q '^HDMI-1-0 connected' && BIG=HDMI-1-0
+COUNT=$(xrandr --query | grep -c ' connected')
+if [ "$COUNT" -lt 2 ] || [ -z "${LITTLE:-}" ] || [ -z "${BIG:-}" ] || [ "$LITTLE" = "$BIG" ]; then
+  echo "refusing to guess: could not identify both monitors." >&2
+  exit 1
+fi
+if [ -n "${MON_DRY:-}" ]; then echo "monoff would turn off: $LITTLE (little panel, by EDID; leaving $BIG on)"; exit 0; fi
+xrandr --output "$LITTLE" --off
